@@ -11,12 +11,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.storage.LevelData;
+import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.Set;
 import java.util.UUID;
 
 @Mixin(ServerPlayer.class)
@@ -36,6 +40,81 @@ public abstract class ServerPlayerMixin {
         return n == 1 ? ModConfig.life : ModConfig.lives;
     }
 
+    @Unique
+    private static boolean isSafeSpawn(ServerLevel level, BlockPos pos) {
+        var feet = level.getBlockState(pos);
+        var head = level.getBlockState(pos.above());
+        return feet.getBlock().isPossibleToRespawnInThis(feet)
+            && head.getBlock().isPossibleToRespawnInThis(head);
+    }
+
+    /**
+     * If vanilla has no valid bed/anchor,
+     * redirect to hardcore spawn point
+     * as long as the player has remaining lives.
+     */
+    @Inject(method = "findRespawnPositionAndUseSpawnBlock", at = @At("RETURN"), cancellable = true)
+    private void onFindRespawn(
+        boolean consumeSpawnBlock,
+        TeleportTransition.PostTeleportTransition postTeleportTransition,
+        CallbackInfoReturnable<TeleportTransition> cir
+    ) {
+        TeleportTransition original = cir.getReturnValue();
+        if (original == null) return;
+
+        ServerPlayer player = (ServerPlayer) (Object) this;
+        ServerPlayer.RespawnConfig config = player.getRespawnConfig();
+
+        // Has valid respawn point: vanilla will manage (send to spawn point)
+        if (config != null && !original.missingRespawnBlock()) {
+            return;
+        }
+
+        // No valid spawn point
+        // +
+        // not managed by the mod
+        // or pending end of hardcore
+        // or no more lives
+        // = Vanilla will manage
+        HardcoreStore store = HardcoreStore.get(player.level().getServer());
+        HardcoreData data = store.getData(player.getUUID());
+        if (data == null) return;
+        if (data.isPendingEnd()) return;
+        if (data.getRemainingLives() <= 0) return;
+
+        BlockPos hcSpawn = data.getHardcoreSpawn();
+
+        // No valid respawn point
+        // + No hardcore spawn set
+        // = Vanilla will manage (send to world spawn)
+        if (hcSpawn == null) return;
+
+        // No valid spawn point
+        // But hardcore spawn is set
+        ServerLevel hcLevel = player.level().getServer().getLevel(data.getHardcoreSpawnDimension());
+        if (hcLevel == null) {
+            hcLevel = player.level().getServer().overworld();
+        }
+
+        // if hardcore spawn is not safe
+        hcLevel.getChunk(hcSpawn);
+        if (!isSafeSpawn(hcLevel, hcSpawn)) return;
+
+        // if hardcore spawn is safe
+        // then send to HC spawn point
+        cir.setReturnValue(new TeleportTransition(
+            hcLevel,
+            new Vec3(hcSpawn.getX() + 0.5, hcSpawn.getY(), hcSpawn.getZ() + 0.5),
+            Vec3.ZERO,
+            player.getYRot(),
+            player.getXRot(),
+            false,
+            false,
+            Set.of(),
+            postTeleportTransition
+        ));
+    }
+
     @Inject(method = "die", at = @At("HEAD"))
     private void onDeath(DamageSource damageSource, CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
@@ -53,17 +132,6 @@ public abstract class ServerPlayerMixin {
                     Component.literal(String.format(ModConfig.livesLeft, rem, livesWord(rem)))
                             .withStyle(colorForLives(rem))
             ));
-
-            BlockPos hardcoreSpawn = data.getHardcoreSpawn();
-            if (hardcoreSpawn != null) {
-                LevelData.RespawnData respawnData = LevelData.RespawnData.of(
-                        player.level().dimension(),
-                        hardcoreSpawn,
-                        player.getYRot(),
-                        0.0f
-                );
-                player.setRespawnPosition(new ServerPlayer.RespawnConfig(respawnData, true), false);
-            }
         } else {
             player.sendSystemMessage(prefix().append(
                     Component.literal(ModConfig.gameOver).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
@@ -80,54 +148,14 @@ public abstract class ServerPlayerMixin {
         HardcoreStore store = HardcoreStore.get(player.level().getServer());
         UUID id = player.getUUID();
         HardcoreData data = store.getData(id);
-        if (data == null) return;
+        if (data == null || !data.isPendingEnd()) return;
 
-        if (data.isPendingEnd()) {
-            HardcoreData.Mode mode = data.getMode();
-            store.remove(id);
+        HardcoreData.Mode mode = data.getMode();
+        store.remove(id);
 
-            if (mode == HardcoreData.Mode.SPECTATOR) {
-                player.setGameMode(GameType.SPECTATOR);
-                player.sendSystemMessage(prefix().append(Component.literal(ModConfig.spectator).withStyle(ChatFormatting.RED)));
-            } else {
-                ServerLevel overworld = player.level().getServer().overworld();
-                BlockPos worldSpawn = overworld.getRespawnData().pos();
-                double distSq = player.distanceToSqr(worldSpawn.getX() + 0.5, worldSpawn.getY(), worldSpawn.getZ() + 0.5);
-                if (distSq > 16.0) {
-                    player.teleportTo(overworld,
-                            worldSpawn.getX() + 0.5,
-                            worldSpawn.getY(),
-                            worldSpawn.getZ() + 0.5,
-                            java.util.Set.of(),
-                            player.getYRot(),
-                            player.getXRot(),
-                            true);
-                }
-            }
-        } else {
-            BlockPos hardcoreSpawn = data.getHardcoreSpawn();
-            if (hardcoreSpawn != null) {
-                ServerLevel level = (ServerLevel) player.level();
-                level.getServer().execute(() -> {
-                    if (player.isAlive() && !player.hasDisconnected()) {
-                        double distSq = player.distanceToSqr(
-                                hardcoreSpawn.getX() + 0.5,
-                                hardcoreSpawn.getY(),
-                                hardcoreSpawn.getZ() + 0.5
-                        );
-                        if (distSq > 4.0) {
-                            player.teleportTo(level,
-                                    hardcoreSpawn.getX() + 0.5,
-                                    hardcoreSpawn.getY(),
-                                    hardcoreSpawn.getZ() + 0.5,
-                                    java.util.Set.of(),
-                                    player.getYRot(),
-                                    player.getXRot(),
-                                    true);
-                        }
-                    }
-                });
-            }
+        if (mode == HardcoreData.Mode.SPECTATOR) {
+            player.setGameMode(GameType.SPECTATOR);
+            player.sendSystemMessage(prefix().append(Component.literal(ModConfig.spectator).withStyle(ChatFormatting.RED)));
         }
     }
 }
