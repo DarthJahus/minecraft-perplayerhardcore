@@ -30,7 +30,7 @@ All commands require permission level 2 (gamemaster / op).
 ## Behavior
 1. When a tracked player dies:
    - Lives are decremented
-   - If lives remain: message + respawn at hardcore spawn (if set) or normal vanilla spawn
+   - If lives remain: message + respawn at player's vanilla spawn point or at hardcore spawn (if set)
    - If lives reach 0: `GAME OVER!` + final consequence
 
 2. After respawn on final death:
