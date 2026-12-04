@@ -1,7 +1,11 @@
 package net.jahus.perplayerhardcore.data;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Optional;
 
 public class HardcoreData {
     public enum Mode {
@@ -20,6 +24,24 @@ public class HardcoreData {
             return this == SPECTATOR ? "spectator" : "worldspawn";
         }
     }
+
+    public static final Codec<HardcoreData> CODEC = RecordCodecBuilder.create(instance ->
+            instance.group(
+                    Codec.STRING.fieldOf("mode").forGetter(d -> d.getMode().toString()),
+                    Codec.INT.fieldOf("initial_lives").forGetter(HardcoreData::getInitialLives),
+                    Codec.INT.fieldOf("bonus_lives").forGetter(HardcoreData::getBonusLives),
+                    Codec.INT.fieldOf("remaining_lives").forGetter(HardcoreData::getRemainingLives),
+                    Codec.BOOL.fieldOf("pending_end").forGetter(HardcoreData::isPendingEnd),
+                    BlockPos.CODEC.optionalFieldOf("hardcore_spawn").forGetter(d -> Optional.ofNullable(d.getHardcoreSpawn()))
+            ).apply(instance, (modeStr, initial, bonus, remaining, pending, spawnOpt) -> {
+                HardcoreData data = new HardcoreData(Mode.fromString(modeStr), initial);
+                data.setRemainingLives(remaining);
+                data.setBonusLives(bonus);
+                data.setPendingEnd(pending);
+                spawnOpt.ifPresent(data::setHardcoreSpawn);
+                return data;
+            })
+    );
 
     private Mode mode = Mode.WORLDSPAWN;
     private int initialLives = 1;

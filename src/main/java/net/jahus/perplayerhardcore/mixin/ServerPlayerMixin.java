@@ -1,8 +1,8 @@
 package net.jahus.perplayerhardcore.mixin;
 
 import net.jahus.perplayerhardcore.config.ModConfig;
-import net.jahus.perplayerhardcore.data.HardcoreAttachments;
 import net.jahus.perplayerhardcore.data.HardcoreData;
+import net.jahus.perplayerhardcore.data.HardcoreStore;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -16,6 +16,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.UUID;
 
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerMixin {
@@ -37,18 +39,20 @@ public abstract class ServerPlayerMixin {
     @Inject(method = "die", at = @At("HEAD"))
     private void onDeath(DamageSource damageSource, CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
-        HardcoreData data = HardcoreAttachments.get(player);
+        HardcoreStore store = HardcoreStore.get(player.level().getServer());
+        UUID id = player.getUUID();
+        HardcoreData data = store.getData(id);
         if (data == null) return;
 
         boolean stillAlive = data.onDeath();
+        store.put(id, player.getPlainTextName(), data);
 
         if (stillAlive) {
             int rem = data.getRemainingLives();
-            MutableComponent msg = prefix().append(
+            player.sendSystemMessage(prefix().append(
                     Component.literal(String.format(ModConfig.livesLeft, rem, livesWord(rem)))
                             .withStyle(colorForLives(rem))
-            );
-            player.sendSystemMessage(msg);
+            ));
 
             BlockPos hardcoreSpawn = data.getHardcoreSpawn();
             if (hardcoreSpawn != null) {
@@ -58,51 +62,37 @@ public abstract class ServerPlayerMixin {
                         player.getYRot(),
                         0.0f
                 );
-                ServerPlayer.RespawnConfig config = new ServerPlayer.RespawnConfig(respawnData, true);
-                player.setRespawnPosition(config, false);
+                player.setRespawnPosition(new ServerPlayer.RespawnConfig(respawnData, true), false);
             }
         } else {
-            MutableComponent msg = prefix().append(
+            player.sendSystemMessage(prefix().append(
                     Component.literal(ModConfig.gameOver).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
-            );
-            player.sendSystemMessage(msg);
-
+            ));
             if (data.getMode() == HardcoreData.Mode.WORLDSPAWN) {
                 player.setRespawnPosition(null, false);
             }
         }
-
-        HardcoreAttachments.set(player, data);
     }
 
     @Inject(method = "restoreFrom", at = @At("RETURN"))
     private void afterRespawn(ServerPlayer oldPlayer, boolean alive, CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
-
-        HardcoreData data = HardcoreAttachments.get(oldPlayer);
-        if (data == null) {
-            data = HardcoreAttachments.get(player);
-            if (data == null) return;
-        }
+        HardcoreStore store = HardcoreStore.get(player.level().getServer());
+        UUID id = player.getUUID();
+        HardcoreData data = store.getData(id);
+        if (data == null) return;
 
         if (data.isPendingEnd()) {
-            HardcoreAttachments.remove(player);
-            HardcoreAttachments.remove(oldPlayer);
+            HardcoreData.Mode mode = data.getMode();
+            store.remove(id);
 
-            if (data.getMode() == HardcoreData.Mode.SPECTATOR) {
+            if (mode == HardcoreData.Mode.SPECTATOR) {
                 player.setGameMode(GameType.SPECTATOR);
-                player.sendSystemMessage(
-                        prefix().append(Component.literal(ModConfig.spectator).withStyle(ChatFormatting.RED))
-                );
+                player.sendSystemMessage(prefix().append(Component.literal(ModConfig.spectator).withStyle(ChatFormatting.RED)));
             } else {
                 ServerLevel overworld = player.level().getServer().overworld();
                 BlockPos worldSpawn = overworld.getRespawnData().pos();
-
-                double distSq = player.distanceToSqr(
-                        worldSpawn.getX() + 0.5,
-                        worldSpawn.getY(),
-                        worldSpawn.getZ() + 0.5
-                );
+                double distSq = player.distanceToSqr(worldSpawn.getX() + 0.5, worldSpawn.getY(), worldSpawn.getZ() + 0.5);
                 if (distSq > 16.0) {
                     player.teleportTo(overworld,
                             worldSpawn.getX() + 0.5,
@@ -115,8 +105,6 @@ public abstract class ServerPlayerMixin {
                 }
             }
         } else {
-            HardcoreAttachments.set(player, data);
-
             BlockPos hardcoreSpawn = data.getHardcoreSpawn();
             if (hardcoreSpawn != null) {
                 ServerLevel level = (ServerLevel) player.level();

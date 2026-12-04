@@ -11,7 +11,7 @@ A lightweight **server-side only** Fabric mod for Minecraft that lets you put sp
   - `worldspawn` mode: clear personal spawnpoint and send to world spawn
 - Optional custom hardcore spawn point (used when the player still has lives)
 - Fully configurable messages (including translations) via `config/perplayerhardcore.json`
-- Persistent data via Fabric Attachment API
+- Persistent data in the overworld saved-data (`perplayerhardcore/players`), keyed by UUID
 - Non-invasive mixins (does not cancel or replace vanilla death)
 
 ## Commands
@@ -25,7 +25,7 @@ All commands require permission level 2 (gamemaster / op).
 | `/hardcore lives add <player> <amount>` | Add lives |
 | `/hardcore lives remove <player> <amount>` | Remove lives |
 | `/hardcore get <player>` | Show detailed info about a tracked player |
-| `/hardcore list` | List all currently tracked online players |
+| `/hardcore list` | List every tracked player, online or not |
 
 ## Behavior
 1. When a tracked player dies:
@@ -36,6 +36,9 @@ All commands require permission level 2 (gamemaster / op).
 2. After respawn on final death:
    - Player is removed from tracking
    - Applied consequence (`spectator` or worldspawn)
+
+## Offline players
+Commands take a player name, not only someone currently online. The name is resolved from online players first, then from `usercache.json`. There is no Mojang lookup: a player who has never joined this server cannot be targeted.
 
 ## Configuration
 File: `config/perplayerhardcore.json`
@@ -67,4 +70,4 @@ The resulting jar will be in `build/libs/`.
 ## Notes
 - Server-side only (clients do not need the mod)
 - Compatible with other death/respawn mods thanks to non-cancelling mixins
-- Data is stored per-player via Fabric Data Attachment API and survives restarts
+- Data is stored in the overworld saved-data and survives restarts, including for offline players

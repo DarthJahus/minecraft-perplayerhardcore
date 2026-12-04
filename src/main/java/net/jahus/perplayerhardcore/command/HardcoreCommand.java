@@ -1,23 +1,28 @@
 package net.jahus.perplayerhardcore.command;
 
-import net.jahus.perplayerhardcore.config.ModConfig;
-import net.jahus.perplayerhardcore.data.HardcoreAttachments;
-import net.jahus.perplayerhardcore.data.HardcoreData;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import net.jahus.perplayerhardcore.config.ModConfig;
+import net.jahus.perplayerhardcore.data.HardcoreData;
+import net.jahus.perplayerhardcore.data.HardcoreStore;
+import net.jahus.perplayerhardcore.data.PlayerLookup;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.MinecraftServer;
+
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 public class HardcoreCommand {
 
@@ -39,12 +44,32 @@ public class HardcoreCommand {
         return mode == HardcoreData.Mode.SPECTATOR ? ModConfig.modeSpectator : ModConfig.modeWorldspawn;
     }
 
-    private static void notifyPlayer(ServerPlayer player, MutableComponent message) {
-        player.sendSystemMessage(prefix().append(message));
+    private static void notifyPlayer(PlayerLookup.Ref ref, MutableComponent message) {
+        if (ref.online() != null) {
+            ref.online().sendSystemMessage(prefix().append(message));
+        }
     }
 
     private static void notifyAdmin(CommandSourceStack source, MutableComponent message) {
         source.sendSuccess(() -> prefix().append(message), true);
+    }
+
+    private static Optional<PlayerLookup.Ref> requirePlayer(CommandContext<CommandSourceStack> ctx) {
+        String name = StringArgumentType.getString(ctx, "player");
+        Optional<PlayerLookup.Ref> ref = PlayerLookup.resolve(ctx.getSource().getServer(), name);
+        if (ref.isEmpty()) {
+            ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.unknownPlayer).withStyle(ChatFormatting.RED)));
+        }
+        return ref;
+    }
+
+    private static CompletableFuture<Suggestions> suggestPlayers(CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder) {
+        MinecraftServer server = ctx.getSource().getServer();
+        return SharedSuggestionProvider.suggest(PlayerLookup.suggest(server), builder);
+    }
+
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> playerArg() {
+        return Commands.argument("player", StringArgumentType.word()).suggests(HardcoreCommand::suggestPlayers);
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext registryAccess, Commands.CommandSelection environment) {
@@ -52,13 +77,9 @@ public class HardcoreCommand {
             Commands.literal("hardcore")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.literal("start")
-                    .then(Commands.argument("player", EntityArgument.player())
+                    .then(playerArg()
                         .then(Commands.argument("mode", StringArgumentType.word())
-                            .suggests((ctx, builder) -> {
-                                builder.suggest("worldspawn");
-                                builder.suggest("spectator");
-                                return builder.buildFuture();
-                            })
+                            .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(new String[]{"worldspawn", "spectator"}, builder))
                             .executes(ctx -> start(ctx, 1))
                             .then(Commands.argument("lives", IntegerArgumentType.integer(1))
                                 .executes(ctx -> start(ctx, IntegerArgumentType.getInteger(ctx, "lives")))
@@ -66,13 +87,9 @@ public class HardcoreCommand {
                         )
                     )
                 )
-                .then(Commands.literal("stop")
-                    .then(Commands.argument("player", EntityArgument.player())
-                        .executes(HardcoreCommand::stop)
-                    )
-                )
+                .then(Commands.literal("stop").then(playerArg().executes(HardcoreCommand::stop)))
                 .then(Commands.literal("setspawn")
-                    .then(Commands.argument("player", EntityArgument.player())
+                    .then(playerArg()
                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
                             .executes(HardcoreCommand::setSpawn)
                         )
@@ -80,151 +97,143 @@ public class HardcoreCommand {
                 )
                 .then(Commands.literal("lives")
                     .then(Commands.literal("add")
-                        .then(Commands.argument("player", EntityArgument.player())
+                        .then(playerArg()
                             .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                 .executes(ctx -> livesAdd(ctx, IntegerArgumentType.getInteger(ctx, "amount")))
                             )
                         )
                     )
                     .then(Commands.literal("remove")
-                        .then(Commands.argument("player", EntityArgument.player())
+                        .then(playerArg()
                             .then(Commands.argument("amount", IntegerArgumentType.integer(1))
                                 .executes(ctx -> livesRemove(ctx, IntegerArgumentType.getInteger(ctx, "amount")))
                             )
                         )
                     )
                 )
-                .then(Commands.literal("get")
-                    .then(Commands.argument("player", EntityArgument.player())
-                        .executes(HardcoreCommand::get)
-                    )
-                )
-                .then(Commands.literal("list")
-                    .executes(HardcoreCommand::list)
-                )
+                .then(Commands.literal("get").then(playerArg().executes(HardcoreCommand::get)))
+                .then(Commands.literal("list").executes(HardcoreCommand::list))
         );
     }
 
-    private static int start(CommandContext<CommandSourceStack> ctx, int lives) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-        String modeStr = StringArgumentType.getString(ctx, "mode");
-        HardcoreData.Mode mode = HardcoreData.Mode.fromString(modeStr);
+    private static int start(CommandContext<CommandSourceStack> ctx, int lives) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        MinecraftServer server = ctx.getSource().getServer();
+        HardcoreStore store = HardcoreStore.get(server);
 
-        if (HardcoreAttachments.isTracked(player)) {
+        if (store.isTracked(ref.id())) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.alreadyTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
 
+        String modeStr = StringArgumentType.getString(ctx, "mode");
+        HardcoreData.Mode mode = HardcoreData.Mode.fromString(modeStr);
         HardcoreData data = new HardcoreData(mode, lives);
-        HardcoreAttachments.set(player, data);
+        store.put(ref.id(), ref.name(), data);
 
         String word = livesWord(lives);
         String modeDesc = modeDescription(mode);
-
-        notifyPlayer(player, Component.literal(String.format(ModConfig.startPlayer, lives, word, modeDesc)).withStyle(colorForLives(lives)));
-        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.startAdmin, player.getName().getString(), lives, word, modeDesc)).withStyle(ChatFormatting.GREEN));
-
+        notifyPlayer(ref, Component.literal(String.format(ModConfig.startPlayer, lives, word, modeDesc)).withStyle(colorForLives(lives)));
+        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.startAdmin, ref.name(), lives, word, modeDesc)).withStyle(ChatFormatting.GREEN));
         return 1;
     }
 
-    private static int stop(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-
-        if (!HardcoreAttachments.isTracked(player)) {
+    private static int stop(CommandContext<CommandSourceStack> ctx) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        HardcoreStore store = HardcoreStore.get(ctx.getSource().getServer());
+        if (!store.isTracked(ref.id())) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.notTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
-
-        HardcoreAttachments.remove(player);
-
-        notifyPlayer(player, Component.literal(ModConfig.stopPlayer).withStyle(ChatFormatting.GREEN));
-        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.stopAdmin, player.getName().getString())).withStyle(ChatFormatting.GREEN));
-
+        store.remove(ref.id());
+        notifyPlayer(ref, Component.literal(ModConfig.stopPlayer).withStyle(ChatFormatting.GREEN));
+        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.stopAdmin, ref.name())).withStyle(ChatFormatting.GREEN));
         return 1;
     }
 
-    private static int setSpawn(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-        BlockPos pos = BlockPosArgument.getBlockPos(ctx, "pos");
-
-        HardcoreData data = HardcoreAttachments.get(player);
+    private static int setSpawn(CommandContext<CommandSourceStack> ctx) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        HardcoreStore store = HardcoreStore.get(ctx.getSource().getServer());
+        HardcoreData data = store.getData(ref.id());
         if (data == null) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.notTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
-
+        BlockPos pos = BlockPosArgument.getBlockPos(ctx, "pos");
         data.setHardcoreSpawn(pos);
-        HardcoreAttachments.set(player, data);
-
+        store.put(ref.id(), ref.name(), data);
         String posStr = pos.getX() + " " + pos.getY() + " " + pos.getZ();
-
-        notifyPlayer(player, Component.literal(String.format(ModConfig.setspawnPlayer, posStr)).withStyle(ChatFormatting.GREEN));
-        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.setspawnAdmin, player.getName().getString(), posStr)).withStyle(ChatFormatting.GREEN));
-
+        notifyPlayer(ref, Component.literal(String.format(ModConfig.setspawnPlayer, posStr)).withStyle(ChatFormatting.GREEN));
+        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.setspawnAdmin, ref.name(), posStr)).withStyle(ChatFormatting.GREEN));
         return 1;
     }
 
-    private static int livesAdd(CommandContext<CommandSourceStack> ctx, int amount) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-        HardcoreData data = HardcoreAttachments.get(player);
+    private static int livesAdd(CommandContext<CommandSourceStack> ctx, int amount) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        HardcoreStore store = HardcoreStore.get(ctx.getSource().getServer());
+        HardcoreData data = store.getData(ref.id());
         if (data == null) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.notTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
 
         data.addLives(amount);
-        HardcoreAttachments.set(player, data);
-
+        store.put(ref.id(), ref.name(), data);
         int rem = data.getRemainingLives();
         int total = data.getTotalGranted();
         String word = livesWord(amount);
-
-        notifyPlayer(player, Component.literal(String.format(ModConfig.livesAddedPlayer, amount, word, total, rem)).withStyle(colorForLives(rem)));
-        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.livesAddedAdmin, player.getName().getString(), amount, word, total, rem)).withStyle(ChatFormatting.GREEN));
-
+        notifyPlayer(ref, Component.literal(String.format(ModConfig.livesAddedPlayer, amount, word, total, rem)).withStyle(colorForLives(rem)));
+        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.livesAddedAdmin, ref.name(), amount, word, total, rem)).withStyle(ChatFormatting.GREEN));
         return 1;
     }
 
-    private static int livesRemove(CommandContext<CommandSourceStack> ctx, int amount) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-        HardcoreData data = HardcoreAttachments.get(player);
+    private static int livesRemove(CommandContext<CommandSourceStack> ctx, int amount) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        HardcoreStore store = HardcoreStore.get(ctx.getSource().getServer());
+        HardcoreData data = store.getData(ref.id());
         if (data == null) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.notTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
-
         if (data.getRemainingLives() <= 0) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.livesRemoveNone).withStyle(ChatFormatting.RED)));
             return 0;
         }
-
         data.removeLives(amount);
-        HardcoreAttachments.set(player, data);
-
+        store.put(ref.id(), ref.name(), data);
         int rem = data.getRemainingLives();
         int total = data.getTotalGranted();
         String word = livesWord(amount);
-
-        notifyPlayer(player, Component.literal(String.format(ModConfig.livesRemovedPlayer, amount, word, total, rem)).withStyle(colorForLives(rem)));
-        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.livesRemovedAdmin, player.getName().getString(), amount, word, total, rem)).withStyle(ChatFormatting.YELLOW));
-
+        notifyPlayer(ref, Component.literal(String.format(ModConfig.livesRemovedPlayer, amount, word, total, rem)).withStyle(colorForLives(rem)));
+        notifyAdmin(ctx.getSource(), Component.literal(String.format(ModConfig.livesRemovedAdmin, ref.name(), amount, word, total, rem)).withStyle(ChatFormatting.YELLOW));
         return 1;
     }
 
-    private static int get(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-        HardcoreData data = HardcoreAttachments.get(player);
+    private static int get(CommandContext<CommandSourceStack> ctx) {
+        Optional<PlayerLookup.Ref> maybe = requirePlayer(ctx);
+        if (maybe.isEmpty()) return 0;
+        PlayerLookup.Ref ref = maybe.get();
+        HardcoreData data = HardcoreStore.get(ctx.getSource().getServer()).getData(ref.id());
         if (data == null) {
             ctx.getSource().sendFailure(prefix().append(Component.literal(ModConfig.notTracked).withStyle(ChatFormatting.RED)));
             return 0;
         }
-
         String spawnStr = data.getHardcoreSpawn() != null
                 ? data.getHardcoreSpawn().getX() + " " + data.getHardcoreSpawn().getY() + " " + data.getHardcoreSpawn().getZ()
                 : "world spawn (not set)";
-
+        String where = ref.online() != null ? "online" : "offline";
         String msg = String.format(ModConfig.get,
-                player.getName().getString(),
+                ref.name() + " (" + where + ")",
                 data.getMode().toString(),
                 data.getInitialLives(),
                 data.getBonusLives(),
@@ -237,21 +246,18 @@ public class HardcoreCommand {
     }
 
     private static int list(CommandContext<CommandSourceStack> ctx) {
-        var server = ctx.getSource().getServer();
+        HardcoreStore store = HardcoreStore.get(ctx.getSource().getServer());
         StringBuilder sb = new StringBuilder(ModConfig.listHeader).append("\n");
-
         int count = 0;
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            HardcoreData data = HardcoreAttachments.get(player);
-            if (data != null) {
-                count++;
-                sb.append(String.format(ModConfig.listEntry,
-                        player.getName().getString(),
-                        data.getMode().toString(),
-                        data.getInitialLives(),
-                        data.getBonusLives(),
-                        data.getRemainingLives())).append("\n");
-            }
+        for (HardcoreStore.Tracked tracked : store.players().values()) {
+            count++;
+            HardcoreData data = tracked.data();
+            sb.append(String.format(ModConfig.listEntry,
+                    tracked.name(),
+                    data.getMode().toString(),
+                    data.getInitialLives(),
+                    data.getBonusLives(),
+                    data.getRemainingLives())).append("\n");
         }
 
         if (count == 0) {

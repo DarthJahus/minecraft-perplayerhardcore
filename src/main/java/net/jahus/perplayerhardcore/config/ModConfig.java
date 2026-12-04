@@ -16,6 +16,7 @@ public class ModConfig {
     public static String prefix = "[HARDCORE] ";
     public static String alreadyTracked = "Player is already in hardcore mode. Use /hardcore stop <player> first.";
     public static String notTracked = "Player is not in hardcore mode.";
+    public static String unknownPlayer = "Unknown player. The player must have joined this server at least once.";
     public static String livesRemoveNone = "No lives left to remove.";
     public static String startPlayer = "Hardcore mode started! %d %s. %s.";
     public static String startAdmin = "Hardcore mode started for %s (%d %s. %s). Hardcore spawn is currently set to the world spawn. Use /hardcore setspawn to change it.";
@@ -48,6 +49,7 @@ public class ModConfig {
                     if (data.prefix != null) prefix = data.prefix;
                     if (data.alreadyTracked != null) alreadyTracked = data.alreadyTracked;
                     if (data.notTracked != null) notTracked = data.notTracked;
+                    if (data.unknownPlayer != null) unknownPlayer = data.unknownPlayer;
                     if (data.livesRemoveNone != null) livesRemoveNone = data.livesRemoveNone;
                     if (data.startPlayer != null) startPlayer = data.startPlayer;
                     if (data.startAdmin != null) startAdmin = data.startAdmin;
@@ -83,6 +85,7 @@ public class ModConfig {
         data.prefix = prefix;
         data.alreadyTracked = alreadyTracked;
         data.notTracked = notTracked;
+        data.unknownPlayer = unknownPlayer;
         data.livesRemoveNone = livesRemoveNone;
         data.startPlayer = startPlayer;
         data.startAdmin = startAdmin;
@@ -115,7 +118,7 @@ public class ModConfig {
     }
 
     private static class ConfigData {
-        String prefix, alreadyTracked, notTracked, livesRemoveNone;
+        String prefix, alreadyTracked, notTracked, unknownPlayer, livesRemoveNone;
         String startPlayer, startAdmin, stopPlayer, stopAdmin;
         String setspawnPlayer, setspawnAdmin;
         String livesAddedPlayer, livesAddedAdmin, livesRemovedPlayer, livesRemovedAdmin, livesLeft;
