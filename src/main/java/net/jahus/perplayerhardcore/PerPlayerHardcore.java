@@ -2,10 +2,8 @@ package net.jahus.perplayerhardcore;
 
 import net.jahus.perplayerhardcore.command.HardcoreCommand;
 import net.jahus.perplayerhardcore.config.ModConfig;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,11 +12,11 @@ public class PerPlayerHardcore {
     public static final String MOD_ID = "perplayerhardcore";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-    public PerPlayerHardcore(IEventBus modBus) {
+    public PerPlayerHardcore() {
         LOGGER.info("PerPlayerHardcore initializing...");
 
         ModConfig.load();
-        NeoForge.EVENT_BUS.addListener(PerPlayerHardcore::onRegisterCommands);
+        RegisterCommandsEvent.BUS.addListener(PerPlayerHardcore::onRegisterCommands);
 
         LOGGER.info("PerPlayerHardcore loaded successfully.");
     }
