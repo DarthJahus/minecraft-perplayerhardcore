@@ -1,23 +1,29 @@
 package net.jahus.perplayerhardcore;
 
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.jahus.perplayerhardcore.command.HardcoreCommand;
 import net.jahus.perplayerhardcore.config.ModConfig;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class PerPlayerHardcore implements ModInitializer {
+@Mod(PerPlayerHardcore.MOD_ID)
+public class PerPlayerHardcore {
     public static final String MOD_ID = "perplayerhardcore";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-    @Override
-    public void onInitialize() {
+    public PerPlayerHardcore(IEventBus modBus) {
         LOGGER.info("PerPlayerHardcore initializing...");
 
         ModConfig.load();
-        CommandRegistrationCallback.EVENT.register(HardcoreCommand::register);
+        NeoForge.EVENT_BUS.addListener(PerPlayerHardcore::onRegisterCommands);
 
         LOGGER.info("PerPlayerHardcore loaded successfully.");
+    }
+
+    private static void onRegisterCommands(RegisterCommandsEvent event) {
+        HardcoreCommand.register(event.getDispatcher(), event.getBuildContext(), event.getCommandSelection());
     }
 }

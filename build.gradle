@@ -1,72 +1,86 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
-	id 'maven-publish'
 	id 'java'
+	id 'maven-publish'
+	id 'net.neoforged.moddev' version '2.0.148'
+	id 'idea'
 }
 
-version = project.mod_version
-group = project.maven_group
+version = mod_version
+group = maven_group
 
 base {
-	archivesName = project.archives_base_name
+	archivesName = archives_base_name
 }
 
-repositories {
-}
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
-loom {
-	splitEnvironmentSourceSets()
+neoForge {
+	version = project.neo_version
+
+	runs {
+		client {
+			client()
+			gameDirectory = project.file('run/client')
+		}
+		server {
+			server()
+			gameDirectory = project.file('run/server')
+			programArgument '--nogui'
+		}
+	}
 
 	mods {
-		"perplayerhardcore" {
-			sourceSet sourceSets.main
-			sourceSet sourceSets.client
+		"${mod_id}" {
+			sourceSet(sourceSets.main)
 		}
 	}
 }
 
+repositories {
+	mavenCentral()
+}
+
 dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	// Minecraft 26.1+ is unobfuscated → no mappings line
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 }
 
-processResources {
-	inputs.property "version", project.version
-
-	filesMatching("fabric.mod.json") {
-		expand "version": project.version
-	}
+var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+	var replaceProperties = [
+			minecraft_version      : minecraft_version,
+			minecraft_version_range: minecraft_version_range,
+			neo_version            : neo_version,
+			mod_id                 : mod_id,
+			mod_name               : mod_name,
+			mod_license            : mod_license,
+			mod_version            : mod_version,
+			mod_authors            : mod_authors,
+			mod_description        : mod_description
+	]
+	inputs.properties replaceProperties
+	expand replaceProperties
+	from 'src/main/templates'
+	into 'build/generated/sources/modMetadata'
 }
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	options.encoding = 'UTF-8'
+	options.release = 25
 }
 
 java {
 	withSourcesJar()
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
 }
 
 jar {
-	from("LICENSE") {
-		rename { "${it}_${project.base.archivesName.get()}" }
+	from('LICENSE') {
+		rename { "${it}_${archives_base_name}" }
+	}
+	manifest {
+		attributes(['MixinConfigs': 'perplayerhardcore.mixins.json'])
 	}
 }
 
 tasks.named('jar', Jar).configure {
-	archiveClassifier.set('fabric')
-}
-
-publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			artifactId = project.archives_base_name
-			from components.java
-		}
-	}
-	repositories {
-	}
+	archiveClassifier.set('neo')
 }
